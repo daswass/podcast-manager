@@ -153,6 +153,12 @@ def run_sync(drive_root, feeds, ledger, deps):
     return checked
 
 
+def _note_progress(deps, show, title, stage):
+    note = deps.get("note_progress")
+    if note:
+        note(show, title, stage)
+
+
 def _prepare_one(podcast_name, info, episode, ledger, deps):
     episode_id = episode["id"]
     info = dict(info)
@@ -165,70 +171,77 @@ def _prepare_one(podcast_name, info, episode, ledger, deps):
     if plan == "skip":
         return
 
-    original = Path(deps["original_path"](info, episode))
-    if plan == "download" or plan == "download_and_slice" or not original.exists():
-        original.parent.mkdir(parents=True, exist_ok=True)
-        deps["download"](episode.get("enclosureUrl"), original)
+    try:
+        original = Path(deps["original_path"](info, episode))
+        if plan == "download" or plan == "download_and_slice" or not original.exists():
+            original.parent.mkdir(parents=True, exist_ok=True)
+            _note_progress(deps, podcast_name, title, "Downloading")
+            deps["download"](episode.get("enclosureUrl"), original)
+            ledger.update(
+                info["id"],
+                episode_id,
+                podcast_name=podcast_name,
+                title=title,
+                published=episode.get("datePublished"),
+                downloaded=True,
+                original_path=str(original),
+                sliced=False,
+                copied_sliced=False,
+            )
+
+        if plan == "download":
+            trimmed = Path(deps["trimmed_path"](info, episode))
+            if not trimmed.exists():
+                trimmed.parent.mkdir(parents=True, exist_ok=True)
+                _note_progress(deps, podcast_name, title, "Trimming")
+                deps["render_trimmed"](info, str(original), trimmed)
+                ledger.update(info["id"], episode_id, trimmed_path=str(trimmed), sliced=False)
+            return
+
+        started = time.perf_counter()
+        _note_progress(deps, podcast_name, title, "Transcribing")
+        segments = deps["transcribe"](str(original))
+        transcribe_seconds = time.perf_counter() - started
+
+        sliced = Path(deps["sliced_path"](info, episode))
+        chapters = []
+        if deps.get("load_chapters"):
+            try:
+                chapters = deps["load_chapters"](episode) or []
+            except Exception as error:
+                print(f"\tChapters unavailable: {error}")
+        render_info = dict(info)
+        render_info["chapters"] = chapters
+        started = time.perf_counter()
+        _note_progress(deps, podcast_name, title, "Slicing")
+        audio_seconds = deps["render_sliced"](render_info, str(original), sliced, segments)
+        slice_seconds = time.perf_counter() - started
+
+        trimmed_path = entry.get("trimmed_path") if entry else None
+        if trimmed_path:
+            Path(trimmed_path).unlink(missing_ok=True)
         ledger.update(
             info["id"],
             episode_id,
-            podcast_name=podcast_name,
-            title=title,
-            published=episode.get("datePublished"),
-            downloaded=True,
-            original_path=str(original),
-            sliced=False,
+            sliced=True,
+            sliced_path=str(sliced),
+            trimmed_path=None,
             copied_sliced=False,
         )
-
-    if plan == "download":
-        trimmed = Path(deps["trimmed_path"](info, episode))
-        if not trimmed.exists():
-            trimmed.parent.mkdir(parents=True, exist_ok=True)
-            deps["render_trimmed"](info, str(original), trimmed)
-            ledger.update(info["id"], episode_id, trimmed_path=str(trimmed), sliced=False)
-        return
-
-    started = time.perf_counter()
-    segments = deps["transcribe"](str(original))
-    transcribe_seconds = time.perf_counter() - started
-
-    sliced = Path(deps["sliced_path"](info, episode))
-    chapters = []
-    if deps.get("load_chapters"):
-        try:
-            chapters = deps["load_chapters"](episode) or []
-        except Exception as error:
-            print(f"\tChapters unavailable: {error}")
-    render_info = dict(info)
-    render_info["chapters"] = chapters
-    started = time.perf_counter()
-    audio_seconds = deps["render_sliced"](render_info, str(original), sliced, segments)
-    slice_seconds = time.perf_counter() - started
-
-    trimmed_path = entry.get("trimmed_path") if entry else None
-    if trimmed_path:
-        Path(trimmed_path).unlink(missing_ok=True)
-    ledger.update(
-        info["id"],
-        episode_id,
-        sliced=True,
-        sliced_path=str(sliced),
-        trimmed_path=None,
-        copied_sliced=False,
-    )
-    deps["record_timing"]({
-        "podcast": podcast_name,
-        "episode": title,
-        "episode_id": episode_id,
-        "audio_seconds": audio_seconds,
-        "transcribe_seconds": round(transcribe_seconds, 3),
-        "slice_seconds": round(slice_seconds, 3),
-        "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-    })
-    after_slice = deps.get("after_slice")
-    if after_slice:
-        after_slice(podcast_name, info, episode)
+        deps["record_timing"]({
+            "podcast": podcast_name,
+            "episode": title,
+            "episode_id": episode_id,
+            "audio_seconds": audio_seconds,
+            "transcribe_seconds": round(transcribe_seconds, 3),
+            "slice_seconds": round(slice_seconds, 3),
+            "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        })
+        after_slice = deps.get("after_slice")
+        if after_slice:
+            after_slice(podcast_name, info, episode)
+    finally:
+        _note_progress(deps, None, None, None)
 
 
 def _sync_one(podcast_name, info, episode, ledger, deps, since=0, replace=False):
@@ -287,30 +300,36 @@ def _sync_one(podcast_name, info, episode, ledger, deps, since=0, replace=False)
         return
 
     original = Path(deps["original_path"](info, episode))
-    if plan == "download_trim_copy" or not original.exists():
-        original.parent.mkdir(parents=True, exist_ok=True)
-        deps["download"](episode.get("enclosureUrl"), original)
-        ledger.update(
-            info["id"],
-            episode_id,
-            podcast_name=podcast_name,
-            title=title,
-            published=episode.get("datePublished"),
-            downloaded=True,
-            original_path=str(original),
-            sliced=False,
-            copied_sliced=False,
-        )
+    try:
+        if plan == "download_trim_copy" or not original.exists():
+            original.parent.mkdir(parents=True, exist_ok=True)
+            _note_progress(deps, podcast_name, title, "Downloading")
+            deps["download"](episode.get("enclosureUrl"), original)
+            ledger.update(
+                info["id"],
+                episode_id,
+                podcast_name=podcast_name,
+                title=title,
+                published=episode.get("datePublished"),
+                downloaded=True,
+                original_path=str(original),
+                sliced=False,
+                copied_sliced=False,
+            )
 
-    trimmed = Path(deps["trimmed_path"](info, episode))
-    if not trimmed.exists():
-        trimmed.parent.mkdir(parents=True, exist_ok=True)
-        deps["render_trimmed"](info, str(original), trimmed)
-        ledger.update(info["id"], episode_id, trimmed_path=str(trimmed))
-    _copy_episode(deps, podcast_name, title, str(trimmed), drive_path)
+        trimmed = Path(deps["trimmed_path"](info, episode))
+        if not trimmed.exists():
+            trimmed.parent.mkdir(parents=True, exist_ok=True)
+            _note_progress(deps, podcast_name, title, "Trimming")
+            deps["render_trimmed"](info, str(original), trimmed)
+            ledger.update(info["id"], episode_id, trimmed_path=str(trimmed))
+        _copy_episode(deps, podcast_name, title, str(trimmed), drive_path)
+    finally:
+        _note_progress(deps, None, None, None)
 
 
 def _copy_episode(deps, podcast_name, title, source, drive_path):
+    _note_progress(deps, None, None, None)
     note = deps.get("note_copy")
     if note:
         note(podcast_name, title)

@@ -193,6 +193,21 @@ class ManagerApiTests(unittest.TestCase):
         self.assertEqual(body["job"], "copying")
         self.assertEqual(body["copying"], {"show": "Up First", "title": "Morning"})
 
+    def test_library_reports_the_episode_being_processed(self):
+        self._live_marker(self.drive / "podcast_downloader_running.txt")
+        with patch("manager_server.read_processing_status", return_value={"show": "Huberman Lab", "title": "Essentials", "stage": "Slicing"}):
+            body = self.client.get("/api/library").json()
+        self.assertEqual(body["job"], "copying")
+        self.assertIsNone(body["copying"])
+        self.assertEqual(body["processing"], {"show": "Huberman Lab", "title": "Essentials", "stage": "Slicing"})
+
+    def test_library_hides_processing_when_idle(self):
+        with patch("manager_server.read_processing_status", return_value={"show": "Huberman Lab", "title": "Essentials", "stage": "Slicing"}) as status:
+            body = self.client.get("/api/library").json()
+        self.assertIsNone(body["job"])
+        self.assertIsNone(body["processing"])
+        status.assert_not_called()
+
     def test_library_hides_a_leftover_copy_name_when_idle(self):
         with patch("manager_server.read_copy_status", return_value={"show": "Up First", "title": "Morning"}) as status:
             body = self.client.get("/api/library").json()

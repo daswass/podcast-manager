@@ -83,8 +83,18 @@ button { cursor: pointer; }
   background: rgba(215, 236, 207, 0.08);
 }
 
+.activity.processing {
+  color: #9ec1ff;
+  border-color: #3c5f99;
+  background: rgba(158, 193, 255, 0.1);
+}
+
+.activity-stage {
+  font-weight: 600;
+}
+
 .activity-target {
-  max-width: 240px;
+  max-width: 360px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

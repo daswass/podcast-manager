@@ -215,6 +215,7 @@ def remember_removed_episode(drive_root, relative, now=None):
 RUNNING_MARKER_NAME = "podcast_downloader_running.txt"
 TMP_RUNNING_MARKER = "/tmp/podcast_downloader_running.txt"
 COPY_STATUS_NAME = "copying.txt"
+PROCESSING_STATUS_NAME = "processing.txt"
 
 def running_marker_path(usb_drive_base_dir):
     return os.path.join(usb_drive_base_dir, RUNNING_MARKER_NAME)
@@ -291,6 +292,36 @@ def read_copy_status(directory=None):
     if len(lines) < 2 or not lines[0].strip():
         return None
     return {"show": lines[0].strip(), "title": lines[1].strip()}
+
+
+def processing_status_path(directory=None):
+    root = Path(directory) if directory else support_dir()
+    return root / PROCESSING_STATUS_NAME
+
+
+def note_progress(show, title, stage, directory=None):
+    path = processing_status_path(directory)
+    show = " ".join((show or "").split())
+    title = " ".join((title or "").split())
+    stage = " ".join((stage or "").split())
+    if not show or not stage:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(f"{show}\n{title}\n{stage}\n")
+    temporary.replace(path)
+
+
+def read_processing_status(directory=None):
+    path = processing_status_path(directory)
+    try:
+        lines = path.read_text().splitlines()
+    except OSError:
+        return None
+    if len(lines) < 3 or not lines[0].strip() or not lines[2].strip():
+        return None
+    return {"show": lines[0].strip(), "title": lines[1].strip(), "stage": lines[2].strip()}
 
 
 def remove_running_marker(usb_drive_base_dir):
@@ -744,6 +775,7 @@ def _sync_dependencies(support, drive_root):
         "render_trimmed": render_trimmed_episode,
         "copy_file": copy_to_drive,
         "note_copy": note_copy,
+        "note_progress": note_progress,
         "prune": delete_old_episodes,
         "original_path": lambda info, episode: original_episode_path(support, info, episode),
         "trimmed_path": lambda info, episode: trimmed_episode_path(support, info["podcast_name"], info, episode),
@@ -773,6 +805,7 @@ def _prepare_dependencies(support):
         "trimmed_path": lambda info, episode: trimmed_episode_path(support, info["podcast_name"], info, episode),
         "record_timing": append_timing,
         "safe_title": safe_episode_title,
+        "note_progress": note_progress,
     }
 
 
@@ -822,6 +855,7 @@ def _run_podcast_update(usb_drive_base_dir):
         return
 
     note_copy(None, None)
+    note_progress(None, None, None)
     feeds = load_podcast_feeds()
     support = support_dir()
     ledger = EpisodeLedger(support / "ledger.json")
@@ -830,6 +864,7 @@ def _run_podcast_update(usb_drive_base_dir):
     try:
         checked = run_sync(usb_drive_base_dir, feeds, ledger, _sync_dependencies(support, usb_drive_base_dir))
     finally:
+        note_progress(None, None, None)
         prune_local_archive(ledger, support)
         refresh_needs_copy(ledger, support / "needs_copy")
     if checked:
@@ -893,6 +928,7 @@ def copy_prepared_show(feeds, ledger, support):
     info = feeds[0][1]
     kept = info.get("force_latest") or info.get("num_episodes", 1)
     note_copy(None, None)
+    note_progress(None, None, None)
     print(f"Copying {name} to {drive} and keeping {kept}.")
     try:
         run_sync(drive, feeds, ledger, _sync_dependencies(support, drive))
@@ -1009,6 +1045,7 @@ def prepare_main(only_feed_id=None, force_slice=False):
             copy_prepared_show(feeds, ledger, support)
             print("Prepare finished.")
     finally:
+        note_progress(None, None, None)
         remove_running_marker(str(support))
 
 def wait_for_usb_drive(usb_base_drive_dir):

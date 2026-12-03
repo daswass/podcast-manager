@@ -34,6 +34,12 @@ export type CopyTarget = {
   title: string;
 };
 
+export type ProcessingTarget = {
+  show: string;
+  title: string;
+  stage: string;
+};
+
 export type Library = {
   version: string;
   folders: Folder[];
@@ -43,6 +49,7 @@ export type Library = {
   headphone_volume: string | null;
   job: JobActivity;
   copying: CopyTarget | null;
+  processing: ProcessingTarget | null;
 };
 
 export type SearchHit = {

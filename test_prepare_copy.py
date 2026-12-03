@@ -80,6 +80,19 @@ class CopyStatusTest(unittest.TestCase):
             self.assertIsNone(podcastsToShokz.read_copy_status(tmp))
             self.assertFalse(status_file.exists())
 
+    def test_note_progress_records_the_stage_and_clears_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            podcastsToShokz.note_progress("Huberman Lab", "Essentials", "Slicing", tmp)
+            self.assertEqual(
+                podcastsToShokz.read_processing_status(tmp),
+                {"show": "Huberman Lab", "title": "Essentials", "stage": "Slicing"},
+            )
+            podcastsToShokz.note_progress("Huberman Lab", "Line one\nLine two", "Transcribing", tmp)
+            self.assertEqual(podcastsToShokz.read_processing_status(tmp)["title"], "Line one Line two")
+            podcastsToShokz.note_progress(None, None, None, tmp)
+            self.assertIsNone(podcastsToShokz.read_processing_status(tmp))
+            self.assertFalse((Path(tmp) / "processing.txt").exists())
+
     def test_missing_status_is_empty(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertIsNone(podcastsToShokz.read_copy_status(tmp))

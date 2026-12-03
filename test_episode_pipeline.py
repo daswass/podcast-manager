@@ -403,6 +403,54 @@ class PipelineTest(unittest.TestCase):
             self.assertTrue(ledger.get(10, 7)["sliced"])
             self.assertTrue(ledger.get(10, 7)["copied_sliced"])
 
+    def test_sync_names_the_stage_while_a_spoken_episode_is_prepared(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            drive = root / "drive"
+            ledger = EpisodeLedger(root / "ledger.json")
+            progress = []
+            seen = {}
+
+            def note_progress(show, title, stage):
+                progress.append((show, title, stage))
+
+            def transcribe(path):
+                seen["transcribe"] = list(progress)
+                return []
+
+            def render_sliced(info, source, dest, segments):
+                seen["slice"] = list(progress)
+                Path(dest).parent.mkdir(parents=True, exist_ok=True)
+                Path(dest).write_bytes(b"sliced")
+                return 40
+
+            def copy_file(src, dst):
+                seen["copy"] = list(progress)
+                Path(dst).parent.mkdir(parents=True, exist_ok=True)
+                Path(dst).write_bytes(Path(src).read_bytes())
+
+            deps = {
+                "fetch_episodes": lambda info: [episode()],
+                "download": lambda url, dest: Path(dest).write_bytes(b"raw"),
+                "transcribe": transcribe,
+                "render_sliced": render_sliced,
+                "render_trimmed": lambda info, source, dest: None,
+                "record_timing": lambda row: None,
+                "copy_file": copy_file,
+                "note_progress": note_progress,
+                "prune": lambda category_dir, podcast_name, keep: None,
+                "original_path": lambda info, ep: root / "raw.mp3",
+                "trimmed_path": lambda info, ep: root / "trimmed.mp3",
+                "sliced_path": lambda info, ep: root / "sliced.mp3",
+                "drive_path": lambda info, ep: drive / "BioHack" / "Huberman Lab - Episode.mp3",
+                "safe_title": lambda title: title,
+            }
+            run_sync(str(drive), feed(), ledger, deps)
+            self.assertEqual(seen["transcribe"][-1], ("Huberman Lab", "Episode", "Transcribing"))
+            self.assertEqual(seen["slice"][-1], ("Huberman Lab", "Episode", "Slicing"))
+            self.assertEqual(seen["copy"][-1], (None, None, None))
+            self.assertIn(("Huberman Lab", "Episode", "Downloading"), seen["transcribe"])
+
     def test_sync_replaces_a_trimmed_headphone_file_with_the_slice(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -40,6 +40,7 @@ from podcastsToShokz import (
     running_marker_is_stale,
     episode_filename,
     read_copy_status,
+    read_processing_status,
     remember_removed_episode,
     safe_episode_title,
 )
@@ -264,6 +265,7 @@ def create_app(
             "headphone_volume": headphone.name if headphone is not None else None,
             "job": job,
             "copying": read_copy_status() if job in ("copying", "both") else None,
+            "processing": read_processing_status() if job in ("copying", "both", "downloading", "running") else None,
         }
 
     def library_response():

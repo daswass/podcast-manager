@@ -24,6 +24,7 @@ import {
   type ArchiveEpisode,
   type HeadphoneVolume,
   type CopyTarget,
+  type ProcessingTarget,
   type JobActivity,
   type Library,
   type SearchHit,
@@ -275,7 +276,11 @@ export function App() {
           <p className="tagline">Shows, folders, and the headphone drive</p>
         </div>
         <div className="top-status">
-          <ActivityBadges job={library?.job ?? null} copying={library?.copying ?? null} />
+          <ActivityBadges
+            job={library?.job ?? null}
+            copying={library?.copying ?? null}
+            processing={library?.processing ?? null}
+          />
           <nav className="nav">
           <button type="button" className={view === "library" ? "active" : ""} onClick={() => setView("library")}>
             Library
@@ -365,35 +370,66 @@ function copyTargetLabel(copying: CopyTarget | null): string | null {
   return show || title || null;
 }
 
-function ActivityBadge(props: { kind: "downloading" | "measuring" | "copying" | "running"; label: string; detail: string; target?: string | null }) {
+function ActivityBadge(props: {
+  kind: "downloading" | "measuring" | "copying" | "processing" | "running";
+  label: string;
+  detail: string;
+  stage?: string | null;
+  target?: string | null;
+}) {
+  const title = [props.stage, props.target].filter(Boolean).join(" · ") || props.detail;
   return (
-    <span className={`activity ${props.kind}`} title={props.target ?? props.detail}>
+    <span className={`activity ${props.kind}`} title={title}>
       {props.label}
+      {props.stage ? <span className="activity-stage">{props.stage}</span> : null}
       {props.target ? <span className="activity-target">{props.target}</span> : null}
     </span>
   );
 }
 
-function ActivityBadges(props: { job: JobActivity; copying: CopyTarget | null }) {
+function ProcessingBadge(props: { processing: ProcessingTarget | null }) {
+  const show = props.processing?.show.trim() ?? "";
+  const title = props.processing?.title.trim() ?? "";
+  const stage = props.processing?.stage.trim() ?? "";
+  const target = show && title ? `${show} — ${title}` : show || title || null;
+  return (
+    <ActivityBadge
+      kind="processing"
+      label="Processing"
+      detail="An episode is being prepared for the headphones."
+      stage={stage || null}
+      target={target}
+    />
+  );
+}
+
+function ActivityBadges(props: { job: JobActivity; copying: CopyTarget | null; processing: ProcessingTarget | null }) {
   const target = copyTargetLabel(props.copying);
+  const copying = <ActivityBadge kind="copying" label="Copying" detail="Files are being copied to the headphones." target={target} />;
+  const processing = <ProcessingBadge processing={props.processing} />;
   switch (props.job) {
     case null:
       return null;
     case "downloading":
-      return <ActivityBadge kind="downloading" label="Downloading" detail="A prepare is downloading and processing shows." />;
+      return (
+        <>
+          <ActivityBadge kind="downloading" label="Downloading" detail="A prepare is downloading and processing shows." />
+          {props.processing ? processing : null}
+        </>
+      );
     case "measuring":
       return <ActivityBadge kind="measuring" label="Measuring" detail="The shared opening and closing trim is being measured." />;
     case "copying":
-      return <ActivityBadge kind="copying" label="Copying" detail="Files are being copied to the headphones." target={target} />;
+      return target ? copying : processing;
     case "both":
       return (
         <>
           <ActivityBadge kind="downloading" label="Downloading" detail="A prepare is downloading and processing shows." />
-          <ActivityBadge kind="copying" label="Copying" detail="Files are being copied to the headphones." target={target} />
+          {target ? copying : processing}
         </>
       );
     case "running":
-      return <ActivityBadge kind="running" label="Running" detail="A download or headphone copy is running." />;
+      return props.processing ? processing : <ActivityBadge kind="running" label="Running" detail="A download or headphone copy is running." />;
     default: {
       const unexpected: never = props.job;
       return unexpected;
