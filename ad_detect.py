@@ -19,10 +19,16 @@ OVERLAP_SECONDS = 180
 EDGE_WINDOW_SECONDS = 45
 EDGE_OVERLAP_SECONDS = 15
 _MIN_QUOTE_CHARS = 8
+_POD_GAP = 3.0
 _VERIFIER_LABELS = {"paid_ad", "house_promo", "editorial", "credits_or_outro"}
-_STRONG_SPONSOR_CUE = re.compile(
+_STRICT_SPONSOR_CUE = re.compile(
     r"\b(?:acknowledge (?:one of )?our sponsors?|brought to (?:us|you)(?: in part)? by|"
     r"this (?:episode|podcast) is sponsored by)\b",
+    re.IGNORECASE,
+)
+_STRONG_SPONSOR_CUE = re.compile(
+    r"\b(?:acknowledge (?:one of )?our sponsors?|brought to (?:us|you)(?: in part)? by|"
+    r"(?:this (?:episode|podcast) )?is sponsored by)\b",
     re.IGNORECASE,
 )
 _COMMERCIAL_CTA = re.compile(
@@ -80,6 +86,27 @@ _SHOW_RETURN = re.compile(
     r"thanks for (?:speaking|talking|joining)|show notes)\b",
     re.IGNORECASE,
 )
+_BREAK_CUE = re.compile(
+    r"\b(?:we(?:'|’)ll be right back|we will be right back|after the break|"
+    r"when we come back|we(?:'|’)ll be back|we(?:'|’)re going to take a break)\b",
+    re.IGNORECASE,
+)
+_SIGN_OFF = re.compile(
+    r"\b(?:thanks for listening|thank you for listening|join us again tomorrow|"
+    r"that(?:'|’)s all for this episode|we(?:'|’)ll see you next time)\b",
+    re.IGNORECASE,
+)
+_HOST_INTRO = re.compile(
+    r"\b(?:hello and welcome|i(?:'|’)m\b.{0,80}\b(?:for|with|from)\b)",
+    re.IGNORECASE,
+)
+_SHOW_IDENT = re.compile(
+    r"\b[Tt]his is ([A-Z][\w'’.-]*(?:\s+[A-Z][\w'’.-]*){0,3})"
+)
+_TRAILER_SIGNOFF = re.compile(
+    r"\bwherever you (?:get|listen)(?: to)?(?: your podcasts)?\b",
+    re.IGNORECASE,
+)
 _COMMON_BRAND_WORDS = {
     "about", "across", "after", "again", "always", "another", "around", "because",
     "before", "being", "better", "could", "every", "first", "going", "helping",
@@ -89,7 +116,8 @@ _COMMON_BRAND_WORDS = {
     "where", "while", "would",
 }
 _SPONSOR_AFTER_CUE = re.compile(
-    r"(?:acknowledge (?:one of )?our sponsors?|brought to (?:us|you)(?: in part)? by|this (?:episode|podcast) is sponsored by)"
+    r"(?:acknowledge (?:one of )?our sponsors?|brought to (?:us|you)(?: in part)? by|"
+    r"(?:this (?:episode|podcast) )?is sponsored by)"
     r"[, :]*([A-Za-z0-9][A-Za-z0-9 .&'-]{0,50})",
     re.IGNORECASE,
 )
@@ -266,6 +294,9 @@ def build_verifier_prompt(window, candidate):
         "a branded preroll, and a commercial that plays after the host says goodbye, even when the spot "
         "never says the word sponsor. Label each of those produced commercials paid_ad. Do not call them "
         "house_promo or credits_or_outro. "
+        "A trailer after goodbye that says this episode is brought to you by a named advertiser is paid_ad "
+        "even when the trailer ends with wherever you get your podcasts. A recommendation of this network's "
+        "own other show, with no paid sponsor, stays house_promo. "
         "house_promo includes another show/network/Acast cross-promo, subscriptions, newsletters, events, "
         "or the podcast's own products. editorial includes news/reporting/interview discussion, even when it "
         "mentions brands or advertising. credits_or_outro includes host/guest/production credits, recaps, "
@@ -437,10 +468,13 @@ def classify_transcript(segments, duration, complete):
     discovered = (
         _strong_sponsor_candidates(segments)
         + _opening_block_candidates(segments)
+        + _host_preroll_candidates(segments)
         + _post_ident_candidates(segments)
         + _code_url_candidates(segments)
         + _message_candidates(segments)
         + _branded_preroll_candidates(segments)
+        + _break_pod_candidates(segments)
+        + _signoff_pod_candidates(segments)
     )
     for window in candidate_windows(segments):
         reply = _complete(complete, build_ad_prompt(window))
@@ -694,24 +728,188 @@ def _cover_sponsor_pitch(segments, candidate, span):
 
 
 def _strong_sponsor_candidates(segments):
+    """Seed one contiguous sponsor read, including the spot said just before the cue."""
     candidates = []
     for index, segment in enumerate(segments):
-        text = _norm(segment.get("text"))
-        if not _STRONG_SPONSOR_CUE.search(text):
+        if not _STRONG_SPONSOR_CUE.search(_norm(segment.get("text"))):
             continue
-        end = float(segment["end"])
-        limit = float(segment["start"]) + 180
-        for later in segments[index + 1:]:
-            if float(later["start"]) >= limit:
-                break
-            later_text = _norm(later.get("text"))
-            if "again" in later_text and _is_closing_line(later_text):
-                end = float(later["end"])
-                break
+        block = _sponsor_block(segments, index)
+        quote = _norm(block[0].get("text"))
+        if len(quote) < _MIN_QUOTE_CHARS:
+            continue
         candidates.append({
-            "start": float(segment["start"]),
-            "end": end,
-            "quote": text,
+            "start": float(block[0]["start"]),
+            "end": float(block[-1]["end"]),
+            "quote": quote,
+        })
+    return candidates
+
+
+def _sponsor_block(segments, index):
+    origin = float(segments[index]["start"])
+    block = [segments[index]]
+    cursor = index
+    while cursor > 0:
+        previous = segments[cursor - 1]
+        if origin - float(previous["start"]) > 45:
+            break
+        if float(segments[cursor]["start"]) - float(previous["end"]) > _POD_GAP:
+            break
+        previous_text = previous.get("text") or ""
+        if not _ad_line(previous_text) or _read_boundary(previous_text):
+            break
+        block.insert(0, previous)
+        cursor -= 1
+    cursor = index
+    while cursor + 1 < len(segments):
+        nxt = segments[cursor + 1]
+        if float(nxt["end"]) - origin > 180:
+            break
+        if float(nxt["start"]) - float(segments[cursor]["end"]) > _POD_GAP:
+            break
+        text = nxt.get("text") or ""
+        if _trailer_signoff_only(text):
+            block.append(nxt)
+            break
+        if _read_boundary(text):
+            break
+        block.append(nxt)
+        cursor += 1
+    return block
+
+
+def _read_boundary(text):
+    return bool(_SHOW_RETURN.search(text) or _SIGN_OFF.search(text) or _FALLBACK_EXCLUSION.search(text))
+
+
+def _trailer_signoff_only(text):
+    """The stock podcast-app line, with no cross-promo or credit language beside it."""
+    if not _TRAILER_SIGNOFF.search(text or ""):
+        return False
+    return _FALLBACK_EXCLUSION.search(_TRAILER_SIGNOFF.sub(" ", text or "")) is None
+
+
+def _host_preroll_candidates(segments):
+    """Seed an opening commercial that finishes before the host introduces the episode."""
+    if not segments or float(segments[0]["start"]) > 1:
+        return []
+    if _HOST_INTRO.search(segments[0].get("text") or ""):
+        return []
+    block = [segments[0]]
+    for segment in segments[1:]:
+        text = segment.get("text") or ""
+        if _HOST_INTRO.search(text) or _SHOW_RETURN.search(text):
+            break
+        # A one-second pause is the next spot. Lines inside one preroll sit closer.
+        if float(segment["start"]) - float(block[-1]["end"]) >= 1.0:
+            break
+        if float(segment["end"]) - float(block[0]["start"]) > 90:
+            break
+        block.append(segment)
+    if len(block) == len(segments):
+        return []
+    block_text = " ".join(_norm(item.get("text")) for item in block)
+    if not (_COMMERCIAL_CTA.search(block_text) or _STRONG_SPONSOR_CUE.search(block_text)):
+        return []
+    quote = _norm(block[0].get("text"))
+    if len(quote) < _MIN_QUOTE_CHARS:
+        return []
+    end = float(block[-1]["end"])
+    nxt = segments[len(block)]
+    gap = float(nxt["start"]) - end
+    if _HOST_INTRO.search(nxt.get("text") or "") and 0 < gap <= 12:
+        end = float(nxt["start"])
+    return [{"start": float(block[0]["start"]), "end": end, "quote": quote}]
+
+
+def _show_ident_phrases(segments):
+    phrases = []
+    for segment in segments:
+        for match in _SHOW_IDENT.finditer(segment.get("text") or ""):
+            phrases.append("this is " + " ".join(match.group(1).lower().split()))
+    return phrases
+
+
+def _break_pod_candidates(segments):
+    """Seed the speech after a break bumper, including one untranscribed lead-in."""
+    candidates = []
+    for index, segment in enumerate(segments):
+        if not _BREAK_CUE.search(segment.get("text") or ""):
+            continue
+        if index + 1 >= len(segments):
+            continue
+        nxt = segments[index + 1]
+        gap = float(nxt["start"]) - float(segment["end"])
+        if gap > 40:
+            continue
+        heard = _show_ident_phrases(segments[:index + 1])
+        block = []
+        cursor = index + 1
+        origin = float(nxt["start"])
+        while cursor < len(segments):
+            current = segments[cursor]
+            if block and float(current["start"]) - float(block[-1]["end"]) > _POD_GAP:
+                break
+            if float(current["end"]) - origin > 90:
+                break
+            text = current.get("text") or ""
+            norm = _norm(text)
+            if any(phrase in norm for phrase in heard):
+                break
+            if _SHOW_RETURN.search(text):
+                break
+            block.append(current)
+            cursor += 1
+        if not block:
+            continue
+        quote = _norm(block[0].get("text"))
+        if len(quote) < _MIN_QUOTE_CHARS:
+            continue
+        start = float(segment["end"]) if gap > _POD_GAP else float(block[0]["start"])
+        candidates.append({
+            "start": start,
+            "end": float(block[-1]["end"]),
+            "quote": quote,
+        })
+    return candidates
+
+
+def _signoff_pod_candidates(segments):
+    """Seed the speech that follows the host's goodbye."""
+    candidates = []
+    for index, segment in enumerate(segments):
+        if not _SIGN_OFF.search(segment.get("text") or ""):
+            continue
+        if index + 1 >= len(segments):
+            continue
+        nxt = segments[index + 1]
+        if float(nxt["start"]) - float(segment["end"]) > 12:
+            continue
+        block = []
+        cursor = index + 1
+        origin = float(nxt["start"])
+        while cursor < len(segments):
+            current = segments[cursor]
+            if block and float(current["start"]) - float(block[-1]["end"]) > _POD_GAP:
+                break
+            if float(current["end"]) - origin > 180:
+                break
+            text = current.get("text") or ""
+            if _SHOW_RETURN.search(text):
+                break
+            if block and _SIGN_OFF.search(text) and not _STRONG_SPONSOR_CUE.search(text):
+                break
+            block.append(current)
+            cursor += 1
+        if not block:
+            continue
+        quote = _norm(block[0].get("text"))
+        if len(quote) < _MIN_QUOTE_CHARS:
+            continue
+        candidates.append({
+            "start": float(block[0]["start"]),
+            "end": float(block[-1]["end"]),
+            "quote": quote,
         })
     return candidates
 
@@ -777,14 +975,18 @@ def _candidate_context(segments, candidate, padding=15):
 def _deterministic_paid_fallback(context, candidate):
     """Keep transcript-grounded commercial seeds when model verification fails."""
     candidate_text = _candidate_span_text(context, candidate["start"], candidate["end"])
-    explicit = _STRONG_SPONSOR_CUE.search(candidate_text)
+    # "Show Name is sponsored by" is only a seed. Auto-keep the older explicit
+    # introductions, so a news line that happens to say "is sponsored by" stays.
+    explicit = _STRICT_SPONSOR_CUE.search(candidate_text)
     commercial = _COMMERCIAL_CTA.search(candidate_text) and (
         _COMMERCIAL_PITCH.search(candidate_text) or _repeated_brand_token(candidate_text)
     )
     branded = bool(candidate.get("branded_preroll") and candidate.get("sponsor"))
     offered = bool(candidate.get("offer_read") and (_OFFER_CUE.search(candidate_text) or _COMMERCIAL_CTA.search(candidate_text)))
     message = bool(candidate.get("message_read") and _MESSAGE_INTRO.search(candidate_text))
-    if _FALLBACK_EXCLUSION.search(candidate_text) or not (explicit or commercial or branded or offered or message):
+    grounded = explicit or commercial or branded or offered or message
+    trailer = (explicit or message) and _trailer_signoff_only(candidate_text)
+    if not grounded or (_FALLBACK_EXCLUSION.search(candidate_text) and not trailer):
         return None
     sponsor = candidate.get("sponsor") or _fallback_sponsor(candidate_text, candidate_text)
     if not sponsor:
@@ -941,7 +1143,14 @@ def _expand_explicit_sponsor_read(segments, candidate, span):
     for later in segments[index + 1:]:
         start = float(later["start"])
         text = later.get("text") or ""
-        if start >= limit or _FALLBACK_EXCLUSION.search(text) or transition.search(text) or _NEW_SPONSOR.search(text):
+        if start - end > _POD_GAP:
+            break
+        if start >= limit or transition.search(text) or _NEW_SPONSOR.search(text):
+            break
+        if _trailer_signoff_only(text):
+            end = max(end, float(later["end"]))
+            break
+        if _FALLBACK_EXCLUSION.search(text):
             break
         end = max(end, float(later["end"]))
         if _is_closing_line(text):

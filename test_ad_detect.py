@@ -8,6 +8,7 @@ from ad_detect import (
     _deterministic_paid_fallback,
     _finish_break,
     _verified_paid_has_commercial_grounding,
+    build_verifier_prompt,
     candidate_windows,
     chapter_spans,
     choose_cut_spans,
@@ -1269,6 +1270,165 @@ class SureAdTest(unittest.TestCase):
         self.assertTrue(_covers(spans, 5))
         self.assertFalse(_covers(spans, 30))
         self.assertFalse(_covers(spans, 60))
+
+
+class HeardAdTest(unittest.TestCase):
+    """Reads that were still in the headphone file after a real prepare."""
+
+    def _paid(self, sponsor, evidence):
+        return ModelReply(json.dumps({
+            "classification": "paid_ad",
+            "sponsor": sponsor,
+            "evidence_quote": evidence,
+        }), 0.95)
+
+    def _other(self, classification, evidence):
+        return json.dumps({
+            "classification": classification,
+            "sponsor": "",
+            "evidence_quote": evidence,
+        })
+
+    def _complete(self, paid_when, sponsor, evidence, negative="editorial"):
+        def complete(prompt):
+            if "Classify one candidate" not in prompt:
+                return "{}"
+            if paid_when(prompt.lower()):
+                return self._paid(sponsor, evidence)
+            return self._other(negative, "the show continues")
+        return complete
+
+    def test_a_preroll_url_is_cut_and_the_news_before_the_host_stays(self):
+        segments = [
+            {"start": 0, "end": 8, "text": "Your team is on a deadline but moving the data will take time."},
+            {"start": 8, "end": 18, "text": "IBM technology lets the work happen where the data already lives."},
+            {"start": 18, "end": 25, "text": "Visit ibm.com to learn more."},
+            {"start": 30, "end": 36, "text": "Warren Buffett has died. He was 96."},
+            {"start": 36, "end": 42, "text": "I'm Alex Osseloff for The Wall Street Journal."},
+        ]
+        spans = classify_transcript(segments, 800, self._complete(
+            lambda prompt: "ibm.com" in prompt,
+            "IBM",
+            "visit ibm.com",
+        ))
+        self.assertTrue(_covers(spans, 12))
+        self.assertFalse(_covers(spans, 32))
+        self.assertFalse(_covers(spans, 38))
+
+    def test_a_brought_to_you_read_keeps_the_spot_before_it_and_stops_before_the_news(self):
+        segments = [
+            {"start": 620, "end": 633, "text": "What's in your wallet? See CapitalOne.com slash bank. Member FDIC."},
+            {"start": 633, "end": 667, "text": "This message is brought to you by Google Workspace with Gemini. Upgrade at goo.gle slash workspace."},
+            {"start": 679, "end": 690, "text": "I had a weekend away driving from London to the West Midlands."},
+            {"start": 700, "end": 710, "text": "Thanks again. That's all for this episode."},
+        ]
+        spans = classify_transcript(segments, 1500, self._complete(
+            lambda prompt: "brought to you by google" in prompt or "capitalone.com" in prompt,
+            "Google",
+            "brought to you by Google Workspace",
+        ))
+        self.assertTrue(_covers(spans, 625))
+        self.assertTrue(_covers(spans, 650))
+        self.assertFalse(_covers(spans, 685))
+        self.assertFalse(_covers(spans, 705))
+
+    def test_a_paid_trailer_after_goodbye_is_cut_even_when_it_ends_at_the_podcast_apps(self):
+        segments = [
+            {"start": 760, "end": 770, "text": "This episode was produced by Anthony Bansi."},
+            {"start": 772, "end": 775, "text": "Thanks for listening."},
+            {"start": 776, "end": 790, "text": "This episode is brought to you by Hard Lessons, a podcast from Morgan Stanley."},
+            {"start": 790, "end": 806, "text": "Watch or listen wherever you get your podcasts."},
+        ]
+
+        def complete(prompt):
+            if "Classify one candidate" in prompt:
+                return self._other("house_promo", "wherever you get your podcasts")
+            return "{}"
+
+        spans = classify_transcript(segments, 820, complete)
+        self.assertTrue(_covers(spans, 780))
+        self.assertTrue(_covers(spans, 798))
+        self.assertFalse(_covers(spans, 765))
+        self.assertFalse(_covers(spans, 773))
+
+    def test_a_network_recommendation_after_goodbye_stays(self):
+        segments = [
+            {"start": 772, "end": 775, "text": "Thanks for listening."},
+            {"start": 776, "end": 801, "text": "Listen to Unsolved Mysteries wherever you get your podcasts."},
+        ]
+
+        def complete(prompt):
+            if "Classify one candidate" in prompt:
+                return self._other("house_promo", "listen to unsolved mysteries")
+            return "{}"
+
+        self.assertEqual(classify_transcript(segments, 900, complete), [])
+
+    def test_the_commercial_after_a_break_stops_when_the_show_returns(self):
+        segments = [
+            {"start": 80, "end": 87, "text": "I'm Max Read. This is Hard Fork."},
+            {"start": 1154, "end": 1157, "text": "We're going to take a break first. We'll be back in a second."},
+            {"start": 1187, "end": 1208, "text": "Ripple has been powering modern finance for a decade. Learn more at ripple.com."},
+            {"start": 1208.4, "end": 1220, "text": "This is Hard Fork. I'm here with Terrence Tao."},
+        ]
+        spans = classify_transcript(segments, 1800, self._complete(
+            lambda prompt: "ripple.com" in prompt,
+            "Ripple",
+            "learn more at ripple.com",
+        ))
+        self.assertTrue(_covers(spans, 1195))
+        self.assertFalse(_covers(spans, 1215))
+        self.assertFalse(_covers(spans, 84))
+
+    def test_a_bumper_followed_by_the_interview_stays(self):
+        segments = [
+            {"start": 695, "end": 697, "text": "We'll be right back."},
+            {"start": 698, "end": 710, "text": "So let's turn to the second major debate about Medicare."},
+        ]
+        spans = classify_transcript(segments, 1600, self._complete(
+            lambda prompt: False,
+            "Nobody",
+            "not spoken",
+        ))
+        self.assertEqual(spans, [])
+
+    def test_a_show_name_sponsored_by_read_is_cut_and_the_host_stays(self):
+        segments = [
+            {"start": 0, "end": 8, "text": "Freakonomics Radio is sponsored by Mint Mobile."},
+            {"start": 8, "end": 16, "text": "Right now all of their plans are 15 dollars a month."},
+            {"start": 20, "end": 30, "text": "Last week saw the release of a huge video game."},
+        ]
+        spans = classify_transcript(segments, 2700, self._complete(
+            lambda prompt: "sponsored by mint mobile" in prompt,
+            "Mint Mobile",
+            "sponsored by Mint Mobile",
+        ))
+        self.assertTrue(_covers(spans, 4))
+        self.assertTrue(_covers(spans, 12))
+        self.assertFalse(_covers(spans, 24))
+
+    def test_announcements_after_the_signoff_are_cut_and_the_credits_stay(self):
+        segments = [
+            {"start": 860, "end": 870, "text": "This episode was produced by the Up First team."},
+            {"start": 878, "end": 880, "text": "Join us again tomorrow."},
+            {"start": 880, "end": 900, "text": "Stay tuned for the following announcements and messages from our sponsors."},
+            {"start": 900, "end": 940, "text": "Managing Director of Schwab WashingtonWise. Learn more at schwab.com."},
+        ]
+        spans = classify_transcript(segments, 980, self._complete(
+            lambda prompt: "schwab.com" in prompt or "messages from our sponsors" in prompt,
+            "Schwab",
+            "learn more at schwab.com",
+        ))
+        self.assertTrue(_covers(spans, 920))
+        self.assertFalse(_covers(spans, 865))
+
+    def test_the_verifier_keeps_a_paid_trailer_that_ends_at_the_podcast_apps(self):
+        prompt = build_verifier_prompt(
+            [{"start": 0, "end": 5, "text": "Thanks for listening."}],
+            {"start": 0, "end": 5, "quote": "thanks for listening"},
+        )
+        self.assertIn("brought to you by a named advertiser", prompt)
+        self.assertIn("wherever you get your podcasts", prompt)
 
 
 if __name__ == "__main__":
