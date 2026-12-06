@@ -271,32 +271,36 @@ export function App() {
     <div className={`shell${playback.current ? " with-player" : ""}`}>
       <audio ref={playback.audioRef} className="player-audio" preload="metadata" />
       <header className="topbar">
-        <div>
-          <p className="brand">Podcast Manager</p>
-          <p className="tagline">Shows, folders, and the headphone drive</p>
-        </div>
-        <div className="top-status">
-          <ActivityBadges
-            job={library?.job ?? null}
-            copying={library?.copying ?? null}
-            processing={library?.processing ?? null}
-          />
+        <div className="brand-row">
+          <div className="brand-copy">
+            <p className="brand">Podcast Manager</p>
+            <p className="tagline">Shows, folders, and the headphone drive</p>
+          </div>
           <nav className="nav">
-          <button type="button" className={view === "library" ? "active" : ""} onClick={() => setView("library")}>
-            Library
-          </button>
-          <button type="button" className={view === "player" ? "active" : ""} onClick={() => setView("player")}>
-            Player
-          </button>
-          <button
-            type="button"
-            className={view === "headphones" ? "active" : ""}
-            onClick={() => setView("headphones")}
-          >
-            Headphones
-          </button>
+            <button type="button" className={view === "library" ? "active" : ""} onClick={() => setView("library")}>
+              Library
+            </button>
+            <button type="button" className={view === "player" ? "active" : ""} onClick={() => setView("player")}>
+              Player
+            </button>
+            <button
+              type="button"
+              className={view === "headphones" ? "active" : ""}
+              onClick={() => setView("headphones")}
+            >
+              Headphones
+            </button>
           </nav>
         </div>
+        {library?.job ? (
+          <div className="activity-row">
+            <ActivityBadges
+              job={library.job}
+              copying={library.copying}
+              processing={library.processing}
+            />
+          </div>
+        ) : null}
       </header>
       {notice ? (
         <div className="notice" role="status">

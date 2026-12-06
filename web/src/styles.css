@@ -23,7 +23,7 @@ button { cursor: pointer; }
 .shell {
   width: min(980px, calc(100% - 32px));
   margin: 0 auto;
-  padding: 28px 0 64px;
+  padding: 18px 0 64px;
 }
 
 .shell.with-player { padding-bottom: 132px; }
@@ -38,15 +38,31 @@ button { cursor: pointer; }
 
 .topbar {
   display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.brand-row {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
-  align-items: flex-end;
-  gap: 24px;
-  margin-bottom: 22px;
+  gap: 16px 24px;
+}
+
+.brand-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  min-width: 0;
 }
 
 .brand {
   margin: 0;
   font-size: 13px;
+  line-height: 1.2;
   letter-spacing: 0.16em;
   text-transform: lowercase;
   font-variant: small-caps;
@@ -54,14 +70,18 @@ button { cursor: pointer; }
 }
 
 .tagline {
-  margin: 4px 0 0;
+  margin: 0;
   color: #9c988c;
+  font-size: 15px;
+  line-height: 1.3;
 }
 
-.top-status {
+.activity-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
 }
 
 .activity {
@@ -94,7 +114,7 @@ button { cursor: pointer; }
 }
 
 .activity-target {
-  max-width: 360px;
+  max-width: min(560px, 100%);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -171,7 +191,7 @@ button { cursor: pointer; }
 
 .banner, .row-error { color: #f3f0e8; background: rgba(212, 101, 79, 0.16); }
 
-.page { display: flex; flex-direction: column; gap: 14px; }
+.page { display: flex; flex-direction: column; gap: 12px; }
 
 .player-page { gap: 0; }
 
@@ -768,7 +788,8 @@ button.file-row.playable .status {
 .file-title { overflow-wrap: anywhere; }
 
 @media (max-width: 720px) {
-  .topbar, .top-status, .toolbar, .show-main, .folder-head { flex-wrap: wrap; }
+  .brand-row, .toolbar, .show-main, .folder-head { flex-wrap: wrap; }
+  .brand-row { align-items: flex-start; }
   .show-main { align-items: flex-start; }
   .show-identity { flex-basis: 100%; }
   .editor { grid-template-columns: 1fr; }
