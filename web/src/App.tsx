@@ -135,6 +135,7 @@ export function App() {
   const [view, setView] = useState<View>("library");
   const [library, setLibrary] = useState<Library | null>(null);
   const [loadError, setLoadError] = useState("");
+  const [pollError, setPollError] = useState("");
   const [notice, setNotice] = useState("");
   const [resetToken, setResetToken] = useState(0);
   const [activeFolder, setActiveFolder] = useState<string | null>(null);
@@ -145,6 +146,7 @@ export function App() {
   const versionRef = useRef("");
   const generation = useRef(0);
   const hasLibrary = useRef(false);
+  const archiveFailed = useRef(false);
   const replaced = useRef(new Set<string>());
   const holds = useRef(0);
   const chains = useRef(new Map<string, Promise<string | null>>());
@@ -233,10 +235,12 @@ export function App() {
         hasLibrary.current = true;
         setLibrary(next);
         setLoadError("");
+        setPollError("");
+        if (archiveFailed.current) void reloadArchive();
       } catch (error) {
         if (cancelled || seen !== generation.current) return;
         const message = error instanceof Error ? error.message : "Could not load the library";
-        if (hasLibrary.current) setNotice(message);
+        if (hasLibrary.current) setPollError(message);
         else setLoadError(message);
       } finally {
         running = false;
@@ -258,8 +262,10 @@ export function App() {
   async function reloadArchive() {
     try {
       setArchive(await getArchive());
+      archiveFailed.current = false;
       setArchiveError("");
     } catch (error) {
+      archiveFailed.current = true;
       setArchiveError(error instanceof Error ? error.message : "Could not read the local episodes");
     }
   }
@@ -303,6 +309,11 @@ export function App() {
           </div>
         ) : null}
       </header>
+      {pollError ? (
+        <div className="notice" role="status">
+          <p>{pollError}</p>
+        </div>
+      ) : null}
       {notice ? (
         <div className="notice" role="status">
           <p>{notice}</p>
