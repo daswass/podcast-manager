@@ -250,6 +250,22 @@ input:focus, select:focus, button:focus-visible {
 
 .headphones-bar h2 { margin: 0; font-weight: 600; }
 
+.headphones-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.eject {
+  border-radius: 999px;
+  padding: 6px 12px;
+  border: 1px solid #3f5c45;
+  color: #d7eccf;
+  background: transparent;
+}
+
+.eject:disabled { opacity: 0.45; cursor: default; }
+
 .drag-handle {
   appearance: none;
   flex: none;

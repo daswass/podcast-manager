@@ -159,6 +159,7 @@ def create_app(
     start_prepare=None,
     start_calibrate=None,
     start_headphone_run=None,
+    eject_volume=None,
     ledger_path=None,
     archive_root=None,
     static_dir=None,
@@ -187,6 +188,8 @@ def create_app(
         start_calibrate = _start_calibrate_process
     if start_headphone_run is None:
         start_headphone_run = _start_headphone_run
+    if eject_volume is None:
+        eject_volume = _eject_volume
     if load_episodes is None:
         load_episodes = _load_feed_episodes
     if load_feed is None:
@@ -448,6 +451,41 @@ def create_app(
         jobs.begin_run(process, log_path)
         return library_response()
 
+    @app.post("/api/headphones/eject")
+    def eject_headphones():
+        mounted = []
+        for root in drive_roots:
+            try:
+                present = root.is_dir()
+            except OSError:
+                present = False
+            if present:
+                mounted.append(root)
+        if not mounted:
+            return JSONResponse({"error": "SWIMBUDS or OpenSwim is not connected"}, status_code=409)
+        reason = _prepare_block_reason(jobs, marker_paths)
+        if reason is None:
+            for root in mounted:
+                if _marker_live(root / RUNNING_MARKER_NAME):
+                    reason = "Headphones are being updated"
+                    break
+        if reason:
+            return JSONResponse({"error": reason}, status_code=409)
+        ejected = []
+        for root in mounted:
+            try:
+                eject_volume(root)
+            except OSError as error:
+                detail = error.strerror or str(error)
+                return JSONResponse(
+                    {"error": f"Could not eject {root.name}: {detail}"},
+                    status_code=409,
+                )
+            with _HEADPHONE_LOCK:
+                _DRIVE_FILES_CACHE.pop(str(root), None)
+            ejected.append(root.name)
+        return {"ok": True, "ejected": ejected}
+
     @app.post("/api/shows/{feed_id}/prepare")
     def prepare_show(feed_id: int):
         try:
@@ -529,6 +567,23 @@ def _start_calibrate_process(feed_id):
             stderr=subprocess.STDOUT,
         )
     return process, log_path
+
+
+def _eject_volume(root):
+    """Unmount a headphone drive. Only a path chosen by the server is passed here."""
+    try:
+        completed = subprocess.run(
+            ["diskutil", "eject", str(root)],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise OSError("The drive took too long to eject") from error
+    if completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout or "The drive is busy").strip()
+        raise OSError(detail)
 
 
 def _start_headphone_run():

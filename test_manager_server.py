@@ -155,6 +155,67 @@ class ManagerApiTests(unittest.TestCase):
         self.assertEqual(again.status_code, 409)
         self.assertEqual(calls, ["run"])
 
+    def test_eject_unmounts_every_mounted_headphone_drive(self):
+        open_swim = Path(self.tmp.name) / "OpenSwim"
+        open_swim.mkdir()
+        ejected = []
+
+        def eject(root):
+            ejected.append(Path(root).name)
+
+        app = create_app(
+            shows_path=self.shows,
+            drive_roots=[self.drive, open_swim],
+            marker_paths=[self.marker],
+            eject_volume=eject,
+            ledger_path=self.ledger,
+            serve_ui=False,
+            load_episodes=lambda feed_id: {},
+            load_feed=lambda feed_id: {},
+        )
+        with TestClient(app) as client:
+            response = client.post("/api/headphones/eject")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["ejected"], ["SWIMBUDS", "OpenSwim"])
+        self.assertEqual(ejected, ["SWIMBUDS", "OpenSwim"])
+
+    def test_eject_refuses_when_the_headphones_are_unplugged(self):
+        ejected = []
+        app = create_app(
+            shows_path=self.shows,
+            drive_roots=[Path(self.tmp.name) / "missing"],
+            marker_paths=[self.marker],
+            eject_volume=lambda root: ejected.append(root),
+            ledger_path=self.ledger,
+            serve_ui=False,
+            load_episodes=lambda feed_id: {},
+            load_feed=lambda feed_id: {},
+        )
+        with TestClient(app) as client:
+            response = client.post("/api/headphones/eject")
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("not connected", response.json()["error"])
+        self.assertEqual(ejected, [])
+
+    def test_eject_refuses_while_the_headphones_are_updating(self):
+        ejected = []
+        self._live_marker(self.drive / "podcast_downloader_running.txt")
+        app = create_app(
+            shows_path=self.shows,
+            drive_roots=[self.drive],
+            marker_paths=[self.marker],
+            eject_volume=lambda root: ejected.append(root),
+            ledger_path=self.ledger,
+            serve_ui=False,
+            load_episodes=lambda feed_id: {},
+            load_feed=lambda feed_id: {},
+        )
+        with TestClient(app) as client:
+            response = client.post("/api/headphones/eject")
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("being updated", response.json()["error"])
+        self.assertEqual(ejected, [])
+
     def test_run_now_refuses_when_the_headphones_are_unplugged(self):
         calls = []
 

@@ -8,6 +8,7 @@ import {
   deleteShow,
   archiveAudioUrl,
   getArchive,
+  ejectHeadphones,
   getHeadphones,
   getLibrary,
   runHeadphones,
@@ -1625,6 +1626,7 @@ function HeadphonesView(props: {
   const [volumes, setVolumes] = useState<HeadphoneVolume[] | null>(null);
   const [error, setError] = useState("");
   const [starting, setStarting] = useState(false);
+  const [ejecting, setEjecting] = useState(false);
   const epoch = useRef(0);
   const reload = useRef<() => void>(() => undefined);
 
@@ -1698,6 +1700,28 @@ function HeadphonesView(props: {
   );
   const busy = props.prepareBusy || starting;
 
+  async function eject() {
+    const names = (volumes ?? []).map((volume) => volume.name);
+    if (names.length === 0) return;
+    if (!window.confirm(`Eject ${names.join(" and ")}?`)) return;
+    setEjecting(true);
+    setError("");
+    try {
+      await ejectHeadphones();
+      epoch.current += 1;
+      setVolumes((current) => current?.filter((volume) => !names.includes(volume.name)) ?? []);
+      props.onNotice(`${names.join(" and ")} ejected.`);
+    } catch (ejectError) {
+      const message = ejectError instanceof Error ? ejectError.message : "Could not eject the headphones";
+      setError(message);
+      props.onNotice(message);
+    } finally {
+      setEjecting(false);
+      epoch.current += 1;
+      reload.current();
+    }
+  }
+
   async function run() {
     setStarting(true);
     try {
@@ -1716,15 +1740,32 @@ function HeadphonesView(props: {
     <main className="page">
       <div className="folder-head headphones-bar">
         <h2>Headphones</h2>
-        <button
-          type="button"
-          className="prepare"
-          disabled={busy}
-          title={busy ? props.prepareReason ?? "An update is already running" : "Copy ready episodes to the headphones"}
-          onClick={() => void run()}
-        >
-          Run now
-        </button>
+        <div className="headphones-actions">
+          {volumes && volumes.length > 0 ? (
+            <button
+              type="button"
+              className="eject"
+              disabled={busy || ejecting}
+              title={
+                busy
+                  ? props.prepareReason ?? "An update is already running"
+                  : `Eject ${volumes.map((volume) => volume.name).join(" and ")}`
+              }
+              onClick={() => void eject()}
+            >
+              {ejecting ? "Ejecting" : "Eject"}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="prepare"
+            disabled={busy}
+            title={busy ? props.prepareReason ?? "An update is already running" : "Copy ready episodes to the headphones"}
+            onClick={() => void run()}
+          >
+            Run now
+          </button>
+        </div>
       </div>
       {error ? <p className="banner">{error}</p> : null}
       {volumes && volumes.length === 0 ? (

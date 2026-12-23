@@ -212,6 +212,12 @@ export function runHeadphones(): Promise<Library> {
   return request<Library>("/api/headphones/run", { method: "POST" });
 }
 
+export function ejectHeadphones(): Promise<string[]> {
+  return request<{ ok: boolean; ejected: string[] }>("/api/headphones/eject", { method: "POST" }).then(
+    (body) => body.ejected,
+  );
+}
+
 export function deleteHeadphoneFile(volume: string, path: string): Promise<void> {
   return request<{ ok: boolean }>("/api/headphones", {
     method: "DELETE",
