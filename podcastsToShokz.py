@@ -6,6 +6,7 @@ import os
 import subprocess
 import tempfile
 import unicodedata
+from contextlib import contextmanager
 from pathlib import Path
 from pydub import AudioSegment
 import time
@@ -1048,6 +1049,38 @@ def prepare_main(only_feed_id=None, force_slice=False):
         note_progress(None, None, None)
         remove_running_marker(str(support))
 
+CAFFEINATE = "/usr/bin/caffeinate"
+
+
+@contextmanager
+def keep_mac_awake():
+    """Keep idle, disk, and AC system sleep from interrupting a podcast job.
+
+    The display can still turn off. Closing the lid still sleeps the Mac.
+    """
+    process = None
+    if os.path.isfile(CAFFEINATE) and os.access(CAFFEINATE, os.X_OK):
+        try:
+            process = subprocess.Popen(
+                [CAFFEINATE, "-i", "-m", "-s", "-w", str(os.getpid())],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            print("Keeping this Mac awake until the podcast job finishes.")
+        except OSError as error:
+            print(f"Warning: could not keep the Mac awake: {error}")
+            process = None
+    try:
+        yield process
+    finally:
+        if process is not None and process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                process.kill()
+
+
 def wait_for_usb_drive(usb_base_drive_dir):
     while not os.path.exists("/Volumes/OpenSwim/") and not os.path.exists("/Volumes/SWIMBUDS/"):
         print("\rWaiting for USB drive{} ".format("." * ((int(time.time()) % 3) + 1)), end="", flush=True)
@@ -1088,46 +1121,47 @@ if __name__ == "__main__":
         parser.error("Choose either --prepare or --prepare-show")
     if args.cut_ads and not args.prepare_show:
         parser.error("--cut-ads is only used with --prepare-show")
-    if args.calibrate_trim:
-        support = support_dir()
-        if not acquire_running_marker(str(support)):
-            print("ERROR: Trim measurement is already running")
-            raise SystemExit(1)
-        try:
-            result = calibrate_show_trim(args.calibrate_trim)
-        finally:
-            remove_running_marker(str(support))
-        print(f"{result['show']}: skip_first={result['skip_first']}s skip_last={result['skip_last']}s")
-        for episode in result["episodes"]:
-            print(
-                f"\t{episode['title']}: opening {episode.get('lead', 0):.0f}s, "
-                f"closing {episode.get('tail', 0):.0f}s"
-            )
-        raise SystemExit(0)
-    if args.prepare_show:
-        prepare_main(only_feed_id=args.prepare_show, force_slice=args.cut_ads)
-        raise SystemExit(0)
-    if args.prepare:
-        prepare_main()
-        raise SystemExit(0)
+    with keep_mac_awake():
+        if args.calibrate_trim:
+            support = support_dir()
+            if not acquire_running_marker(str(support)):
+                print("ERROR: Trim measurement is already running")
+                raise SystemExit(1)
+            try:
+                result = calibrate_show_trim(args.calibrate_trim)
+            finally:
+                remove_running_marker(str(support))
+            print(f"{result['show']}: skip_first={result['skip_first']}s skip_last={result['skip_last']}s")
+            for episode in result["episodes"]:
+                print(
+                    f"\t{episode['title']}: opening {episode.get('lead', 0):.0f}s, "
+                    f"closing {episode.get('tail', 0):.0f}s"
+                )
+            raise SystemExit(0)
+        if args.prepare_show:
+            prepare_main(only_feed_id=args.prepare_show, force_slice=args.cut_ads)
+            raise SystemExit(0)
+        if args.prepare:
+            prepare_main()
+            raise SystemExit(0)
 
-    # Check which USB drive is mounted (OpenSwim takes priority)
-    if os.path.exists("/Volumes/OpenSwim/"):
-        usb_drive_base_dir = "/Volumes/OpenSwim/"
-    elif os.path.exists("/Volumes/SWIMBUDS/"):
-        usb_drive_base_dir = "/Volumes/SWIMBUDS/"
-    else:
-        # Default to OpenSwim when waiting
-        usb_drive_base_dir = "/Volumes/OpenSwim/"
-
-    if os.getuid() == 0:
-        six_hours_ago = int(time.time()) - (3 * 60 * 60)
-        last_run_timestamp = get_last_run_timestamp(usb_drive_base_dir)
-
-        if last_run_timestamp > six_hours_ago:
-            last_run_date_string = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(last_run_timestamp))
-            print(f"Skip run. Updated within the last 3 hours. Last run: {last_run_date_string}")
+        # Check which USB drive is mounted (OpenSwim takes priority)
+        if os.path.exists("/Volumes/OpenSwim/"):
+            usb_drive_base_dir = "/Volumes/OpenSwim/"
+        elif os.path.exists("/Volumes/SWIMBUDS/"):
+            usb_drive_base_dir = "/Volumes/SWIMBUDS/"
         else:
-            main(usb_drive_base_dir)
-    else:
-        wait_for_usb_drive(usb_drive_base_dir)
+            # Default to OpenSwim when waiting
+            usb_drive_base_dir = "/Volumes/OpenSwim/"
+
+        if os.getuid() == 0:
+            six_hours_ago = int(time.time()) - (3 * 60 * 60)
+            last_run_timestamp = get_last_run_timestamp(usb_drive_base_dir)
+
+            if last_run_timestamp > six_hours_ago:
+                last_run_date_string = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(last_run_timestamp))
+                print(f"Skip run. Updated within the last 3 hours. Last run: {last_run_date_string}")
+            else:
+                main(usb_drive_base_dir)
+        else:
+            wait_for_usb_drive(usb_drive_base_dir)

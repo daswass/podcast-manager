@@ -24,7 +24,7 @@ The installer asks whether to install two optional login jobs, then asks for a [
 
 `.env` and `local.env` are gitignored. `local.env` holds the LaunchAgent label prefix (`com.podcast-manager` by default). Copy `.env.example` and `local.env.example` if you want to fill them in by hand. The scripts find this checkout from their own path.
 
-The mount watcher needs Full Disk Access for `/bin/bash` (System Settings → Privacy & Security → Full Disk Access). The 4:00 AM job runs the next time the Mac is awake at 4:00 AM. ffmpeg has to be installed (`brew install ffmpeg`); the installer offers to do that when Homebrew is available.
+The mount watcher needs Full Disk Access for `/bin/bash` (System Settings → Privacy & Security → Full Disk Access). The 4:00 AM job runs the next time the Mac is awake at 4:00 AM. While a download, slice, copy, or trim measurement is running, the job keeps this Mac from idle sleep, disk sleep, and system sleep on AC power. The display can still turn off. Closing the lid still sleeps the Mac. ffmpeg has to be installed (`brew install ffmpeg`); the installer offers to do that when Homebrew is available.
 
 ## Run it by hand
 
