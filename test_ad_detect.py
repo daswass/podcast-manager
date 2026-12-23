@@ -1364,6 +1364,48 @@ class HeardAdTest(unittest.TestCase):
 
         self.assertEqual(classify_transcript(segments, 900, complete), [])
 
+    def test_a_break_keeps_the_tease_and_cuts_the_disclaimer_and_house_promo(self):
+        segments = [
+            {"start": 890, "end": 907, "text": "After the break, my conversation with our car correspondent, Lawrence Ulrich."},
+            {"start": 914, "end": 924, "text": "This episode is supported by Laika and its new film Wildwood."},
+            {"start": 924.4, "end": 948, "text": "For your consideration in all categories, including Best Picture."},
+            {"start": 948.4, "end": 969, "text": "Citi created Citi Sky, built with the Gemini platform on Google Cloud."},
+            {"start": 969, "end": 973, "text": "Start building with Gemini at cloud.google.com slash AI."},
+            {"start": 973.7, "end": 979.5, "text": "Citi Wealth investment products are provided by Citigroup Global Markets, member FINRA and SIPC."},
+            {"start": 980.5, "end": 1006, "text": "33 presidents. Seven decades in space. A thousand consumer product guides."},
+            {"start": 1006.4, "end": 1018.5, "text": "The New York Times, celebrating 175 years. Subscribe now for a special offer at nytimes.com slash subscribe."},
+            {"start": 1020.4, "end": 1026, "text": "Lawrence Ulrich, welcome to the Sunday Daily."},
+            {"start": 1646, "end": 1652, "text": "After the break, my time behind the wheel of a Cybertruck."},
+            {"start": 1652.8, "end": 1653.5, "text": "We'll be right back."},
+            {"start": 1656.3, "end": 1688.8, "text": "The holidays have arrived at New York Botanical Garden's Holiday Train Show. Tickets at nybg.org."},
+            {"start": 1691.7, "end": 1719.4, "text": "This is Andrew Ross Sorkin. Listen to Dealbook Summit wherever you get your podcasts."},
+            {"start": 1722.8, "end": 1730, "text": "In my neighborhood of Brooklyn, nobody owns a Cybertruck except for this guy."},
+        ]
+        spans = classify_transcript(segments, 1800, lambda prompt: "{}")
+        self.assertTrue(_covers(spans, 920))
+        self.assertTrue(_covers(spans, 976))
+        self.assertTrue(_covers(spans, 1010))
+        self.assertFalse(_covers(spans, 900))
+        self.assertFalse(_covers(spans, 1022))
+        self.assertTrue(_covers(spans, 1660))
+        self.assertTrue(_covers(spans, 1700))
+        self.assertFalse(_covers(spans, 1648))
+        self.assertFalse(_covers(spans, 1725))
+
+    def test_the_show_after_the_last_spot_stays_without_a_welcome(self):
+        segments = [
+            {"start": 100, "end": 103, "text": "We'll be right back."},
+            {"start": 106, "end": 118, "text": "Tickets for the holiday train show are at nybg.org."},
+            {"start": 118.4, "end": 128, "text": "Listen to Dealbook Summit wherever you get your podcasts."},
+            {"start": 129, "end": 138, "text": "So Lawrence, walk me through what the sales numbers actually say."},
+            {"start": 138, "end": 146, "text": "The truck never found enough buyers to justify the factory."},
+        ]
+        spans = classify_transcript(segments, 400, lambda prompt: "{}")
+        self.assertTrue(_covers(spans, 110))
+        self.assertTrue(_covers(spans, 122))
+        self.assertFalse(_covers(spans, 132))
+        self.assertFalse(_covers(spans, 142))
+
     def test_the_commercial_after_a_break_stops_when_the_show_returns(self):
         segments = [
             {"start": 80, "end": 87, "text": "I'm Max Read. This is Hard Fork."},
