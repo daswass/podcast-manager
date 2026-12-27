@@ -5,6 +5,7 @@ _AD_STARTS = (
     "this episode is sponsored",
     "this podcast is sponsored",
     "brought to you by",
+    "brought to you in part by",
     "sponsored by",
     "a quick word from",
     "thanks to our sponsor",

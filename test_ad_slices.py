@@ -13,6 +13,14 @@ class FindAdSpansTest(unittest.TestCase):
         ]
         self.assertEqual(find_ad_spans(segments), [])
 
+    def test_brought_to_you_in_part_by_starts_the_read(self):
+        segments = [
+            {"start": 0, "end": 5, "text": "That's after these ads."},
+            {"start": 5, "end": 20, "text": "This episode is brought to you in part by Gusto."},
+            {"start": 20, "end": 30, "text": "Welcome back to the show."},
+        ]
+        self.assertEqual(find_ad_spans(segments), [(5, 20)])
+
     def test_sponsor_read_ends_at_welcome_back(self):
         segments = [
             {"start": 0, "end": 5, "text": "Hello"},

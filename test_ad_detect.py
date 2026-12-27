@@ -1473,5 +1473,121 @@ class HeardAdTest(unittest.TestCase):
         self.assertIn("wherever you get your podcasts", prompt)
 
 
+class SearchEngineBreakTest(unittest.TestCase):
+    def test_after_these_ads_cuts_the_unread_open_and_the_following_spot(self):
+        segments = [
+            {"start": 286.8, "end": 289.1, "text": "That's after these ads."},
+            {"start": 317.5, "end": 332.1, "text": "Gusto brings payroll benefits, HR, and time tracking together in one place."},
+            {"start": 332.5, "end": 344.7, "text": "They calculate, file, and pay your payroll taxes automatically."},
+            {"start": 344.7, "end": 349.3, "text": "Get started at gusto.com slash search and get three months free."},
+            {"start": 353.1, "end": 355.5, "text": "One more time, gusto.com slash search."},
+            {"start": 374.7, "end": 390.7, "text": "By making one simple switch to Ecosia, your daily habits fund climate projects."},
+            {"start": 391.4, "end": 415.0, "text": "Ecosia is a search engine that dedicates its ad profits to climate projects."},
+            {"start": 415.6, "end": 423.7, "text": "Download Ecosia from the App Store today and help reforest the planet."},
+            {"start": 423.7, "end": 434.2, "text": "Okay, first things first, do you mind just introducing yourself?"},
+        ]
+        spans = classify_transcript(segments, 500, lambda prompt: "{}")
+        self.assertTrue(_covers(spans, 300))
+        self.assertTrue(_covers(spans, 320))
+        self.assertTrue(_covers(spans, 378))
+        self.assertTrue(_covers(spans, 420))
+        self.assertFalse(_covers(spans, 287))
+        self.assertFalse(_covers(spans, 428))
+
+    def test_a_midroll_after_these_ads_keeps_the_disclaimer_and_the_host_close(self):
+        segments = [
+            {"start": 1386.4, "end": 1388.6, "text": "All of that, after these ads."},
+            {"start": 1388.6, "end": 1401.9, "text": "This episode of Search Engine is brought to you in part by Xero."},
+            {"start": 1402.5, "end": 1446.2, "text": "Xero puts accounting, payments, and payroll in one place."},
+            {"start": 1448.2, "end": 1450.8, "text": "You can get 90% off six months on a Xero subscription."},
+            {"start": 1451.4, "end": 1452.4, "text": "Terms and conditions apply."},
+            {"start": 1459.2, "end": 1461.9, "text": "This episode of Search Engine is brought to you in part by Quince."},
+            {"start": 1462.1, "end": 1510.7, "text": "Quince has been a game changer for winter layers."},
+            {"start": 1510.7, "end": 1516.8, "text": "Go to quince.com for free shipping and 365 day returns."},
+            {"start": 1516.8, "end": 1521.3, "text": "And when Quince asks where you heard about them, please let them know it with"},
+            {"start": 1521.3, "end": 1523.2, "text": "Search Engine. It's a great way to support the show."},
+            {"start": 1535.9, "end": 1544.9, "text": "Welcome back to the show and to Chapter 3, The Golden Age."},
+        ]
+        spans = classify_transcript(segments, 1600, lambda prompt: "{}")
+        self.assertTrue(_covers(spans, 1395))
+        self.assertTrue(_covers(spans, 1451.8))
+        self.assertTrue(_covers(spans, 1460))
+        self.assertTrue(_covers(spans, 1520))
+        self.assertTrue(_covers(spans, 1522))
+        self.assertFalse(_covers(spans, 1387))
+        self.assertFalse(_covers(spans, 1540))
+
+    def test_the_legal_line_after_the_sponsor_url_is_cut(self):
+        segments = [
+            {"start": 2824.3, "end": 2831.4, "text": "After the break, one of the listeners has their own recommendation."},
+            {"start": 2831.9, "end": 2837.4, "text": "A recommendation which blew my mind."},
+            {"start": 2838.1, "end": 2838.9, "text": "That's after some ads."},
+            {"start": 2838.9, "end": 2854.5, "text": "Today's show is brought to you in part by Vanguard."},
+            {"start": 2855.0, "end": 2904.9, "text": "Vanguard leans into institutional quality across its bond funds."},
+            {"start": 2905.4, "end": 2907.3, "text": "That's vanguard.com slash audio."},
+            {"start": 2907.7, "end": 2909.0, "text": "All investing is subject to risk."},
+            {"start": 2909.2, "end": 2910.8, "text": "Vanguard Marketing Corporation Distributor."},
+            {"start": 2915.9, "end": 2918.5, "text": "This episode of Search Engine is brought to you in part by Framer."},
+            {"start": 2918.7, "end": 2973.7, "text": "Framer helps teams ship production-ready sites faster."},
+            {"start": 2974.4, "end": 2976.0, "text": "That's framer.com slash search."},
+            {"start": 2976.4, "end": 2977.7, "text": "Rules and restrictions may apply."},
+            {"start": 2980.3, "end": 3030.9, "text": "This season MUBI is spotlighting films about chosen families."},
+            {"start": 3031.2, "end": 3041.0, "text": "You can try MUBI free for 30 days at MUBI.com slash search engine."},
+            {"start": 3056.9, "end": 3061.9, "text": "Before we leave you this week, our listener had a recommendation."},
+        ]
+        spans = classify_transcript(segments, 3200, lambda prompt: "{}")
+        self.assertTrue(_covers(spans, 2845))
+        self.assertTrue(_covers(spans, 2908))
+        self.assertTrue(_covers(spans, 2910))
+        self.assertTrue(_covers(spans, 2977))
+        self.assertTrue(_covers(spans, 3036))
+        self.assertFalse(_covers(spans, 2828))
+        self.assertFalse(_covers(spans, 2834))
+        self.assertFalse(_covers(spans, 3059))
+
+    def test_a_closing_read_after_the_goodbye_cuts_the_dropped_open(self):
+        segments = [
+            {"start": 3345.7, "end": 3347.0, "text": "Thank you, as always, for listening."},
+            {"start": 3347.1, "end": 3350.6, "text": "We are so excited to return in 2027 with some new stories for you."},
+            {"start": 3370.7, "end": 3375.0, "text": "Pressure of walking to a pitch meeting and wanting to look established."},
+            {"start": 3375.5, "end": 3412.1, "text": "First impressions linger, which is why Vistaprint is in your corner."},
+            {"start": 3412.1, "end": 3417.8, "text": "New customers get 20% off with code NEW20 at vistaprint.com."},
+        ]
+
+        def complete(prompt):
+            if "Classify one candidate" in prompt and "vistaprint" in prompt.lower():
+                return json.dumps({
+                    "classification": "paid_ad",
+                    "sponsor": "Vistaprint",
+                    "evidence_quote": "vistaprint.com",
+                })
+            if "start_line" in prompt:
+                lines = [line for line in prompt.splitlines() if line[:1].isdigit()]
+                for index, line in enumerate(lines, 1):
+                    if "pitch meeting" in line.lower():
+                        return json.dumps({
+                            "sponsor": "Vistaprint",
+                            "start_line": index,
+                            "evidence_quote": "pitch meeting",
+                        })
+            if "end_line" in prompt:
+                lines = [line for line in prompt.splitlines() if line[:1].isdigit()]
+                for index, line in enumerate(lines, 1):
+                    if "vistaprint.com" in line.lower():
+                        return json.dumps({
+                            "sponsor": "Vistaprint",
+                            "end_line": index,
+                            "evidence_quote": "vistaprint.com",
+                        })
+            return "{}"
+
+        spans = classify_transcript(segments, 3422, complete)
+        self.assertTrue(_covers(spans, 3360))
+        self.assertTrue(_covers(spans, 3376))
+        self.assertTrue(_covers(spans, 3415))
+        self.assertFalse(_covers(spans, 3346))
+        self.assertFalse(_covers(spans, 3349))
+
+
 if __name__ == "__main__":
     unittest.main()
