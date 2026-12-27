@@ -20,7 +20,8 @@ EDGE_WINDOW_SECONDS = 45
 EDGE_OVERLAP_SECONDS = 15
 _MIN_QUOTE_CHARS = 8
 _POD_GAP = 3.0
-_BREAK_POD_SECONDS = 160
+_BREAK_GAP = 22.0
+_BREAK_POD_SECONDS = 240
 _VERIFIER_LABELS = {"paid_ad", "house_promo", "editorial", "credits_or_outro"}
 _STRICT_SPONSOR_CUE = re.compile(
     r"\b(?:acknowledge (?:one of )?our sponsors?|brought to (?:us|you)(?: in part)? by|"
@@ -72,7 +73,7 @@ _MESSAGE_SPONSOR = re.compile(
 )
 _NEIGHBOR_CUE = re.compile(
     r"\b(?:this message comes from|this (?:podcast|episode) is supported by|"
-    r"brought to you by|stay tuned for the following|use (?:the )?code|promo code|"
+    r"brought to (?:us|you)(?: in part)? by|stay tuned for the following|use (?:the )?code|promo code|"
     r"learn more at|[a-z0-9-]+\.[a-z]{2,}|dot com|slash [a-z0-9]+)\b",
     re.IGNORECASE,
 )
@@ -89,7 +90,8 @@ _SHOW_RETURN = re.compile(
 )
 _BREAK_CUE = re.compile(
     r"\b(?:we(?:'|’)ll be right back|we will be right back|after the break|"
-    r"when we come back|we(?:'|’)ll be back|we(?:'|’)re going to take a break)\b",
+    r"after (?:these|some|the) ads|when we come back|we(?:'|’)ll be back|"
+    r"we(?:'|’)re going to take a break)\b",
     re.IGNORECASE,
 )
 _SIGN_OFF = re.compile(
@@ -850,14 +852,20 @@ def _looks_like_spot(text):
         or _COMMERCIAL_CTA.search(text or "")
         or _STRONG_SPONSOR_CUE.search(text or "")
         or _TRAILER_SIGNOFF.search(text or "")
-        or re.search(r"\b(?:for your consideration|tickets at|subscribe now)\b", text or "", re.IGNORECASE)
+        or re.search(
+            r"\b(?:for your consideration|tickets at|subscribe now|"
+            r"download .{0,40}app store|app store)\b",
+            text or "",
+            re.IGNORECASE,
+        )
     )
 
 
 def _is_disclaimer(text):
     return bool(re.search(
         r"\b(?:fdic|finra|sipc|terms apply|terms and conditions|conditions apply|"
-        r"member finra|investment products|provided by)\b",
+        r"member finra|investment products|provided by|subject to risk|"
+        r"rules and restrictions|marketing corporation|distributor)\b",
         text or "",
         re.IGNORECASE,
     ))
@@ -873,6 +881,11 @@ def _show_resumes(text):
     ))
 
 
+def _sentence_stays_open(text):
+    raw = " ".join((text or "").split())
+    return bool(raw) and raw[-1] not in ".!?"
+
+
 def _rewind_spot_lead(segments, cursor, cue_index):
     """Include the produced lead-in, and stop at the pause or the host's bumper."""
     while cursor - 1 > cue_index:
@@ -886,7 +899,7 @@ def _rewind_spot_lead(segments, cursor, cue_index):
 
 def _break_pod_start(segments, index):
     """The first real spot after this break cue, including its unspoken-looking lead-in."""
-    limit = float(segments[index]["end"]) + 50
+    limit = float(segments[index]["end"]) + 90
     cursor = index + 1
     while cursor < len(segments) and float(segments[cursor]["start"]) <= limit:
         text = segments[cursor].get("text") or ""
@@ -896,17 +909,26 @@ def _break_pod_start(segments, index):
     return None
 
 
+def _pod_sponsor(text):
+    match = _SPONSOR_AFTER_CUE.search(text or "")
+    if match is None:
+        return _message_sponsor(text)
+    sponsor = re.split(r"[.!?]", match.group(1), maxsplit=1)[0].strip(" ,:-")
+    return sponsor or None
+
+
 def _collect_break_pod(segments, start_index, heard):
     """Keep spots and the lines between them. Leave the show that follows the last spot."""
     block = []
     pending = []
+    sponsor = None
     origin = float(segments[start_index]["start"])
     cursor = start_index
     while cursor < len(segments):
         current = segments[cursor]
         anchor = pending[-1] if pending else (block[-1] if block else None)
         previous_end = float(anchor["end"]) if anchor is not None else None
-        if previous_end is not None and float(current["start"]) - previous_end > _POD_GAP:
+        if previous_end is not None and float(current["start"]) - previous_end > _BREAK_GAP:
             break
         if float(current["end"]) - origin > _BREAK_POD_SECONDS:
             break
@@ -920,13 +942,28 @@ def _collect_break_pod(segments, start_index, heard):
             block.extend(pending)
             block.append(current)
             pending = []
+            sponsor = _pod_sponsor(text) or sponsor
         else:
             pending.append(current)
+            sponsor = _pod_sponsor(text) or sponsor
         cursor += 1
+    previous_text = block[-1].get("text") if block else ""
     for segment in pending:
-        if not _is_disclaimer(segment.get("text") or ""):
-            break
-        block.append(segment)
+        text = segment.get("text") or ""
+        gap = float(segment["start"]) - float(block[-1]["end"]) if block else 0
+        continues_read = _is_disclaimer(text) or (sponsor and _spot_continues(text, sponsor))
+        continues_sentence = (
+            block
+            and gap <= 1.5
+            and _sentence_stays_open(previous_text)
+            and not _SHOW_RETURN.search(text)
+            and not _show_resumes(text)
+        )
+        if continues_read or continues_sentence:
+            block.append(segment)
+            previous_text = text
+            continue
+        break
     return block
 
 
@@ -946,8 +983,13 @@ def _break_pod_candidates(segments):
         quote = _norm(block[0].get("text"))
         if len(quote) < _MIN_QUOTE_CHARS:
             continue
+        start = float(block[0]["start"])
+        cue_end = float(segment["end"])
+        first_after_cue = index + 1 < len(segments) and segments[index + 1] is block[0]
+        if first_after_cue and start - cue_end > 1:
+            start = cue_end
         candidates.append({
-            "start": float(block[0]["start"]),
+            "start": start,
             "end": float(block[-1]["end"]),
             "quote": quote,
         })
@@ -960,7 +1002,11 @@ def _pod_is_commercial(block):
         _MESSAGE_INTRO.search(text)
         or _COMMERCIAL_CTA.search(text)
         or _STRONG_SPONSOR_CUE.search(text)
-        or re.search(r"\b(?:for your consideration|tickets at|subscribe now)\b", text, re.IGNORECASE)
+        or re.search(
+            r"\b(?:for your consideration|tickets at|subscribe now|app store)\b",
+            text,
+            re.IGNORECASE,
+        )
     )
 
 
@@ -1245,6 +1291,18 @@ def _trim_after_commercial_close(segments, span):
     if not closing:
         return span
     end = min(float(span[1]), float(closing[-1]["end"]))
+    sponsor = None
+    for segment in covered:
+        sponsor = _pod_sponsor(segment.get("text") or "") or sponsor
+        if float(segment["start"]) + 0.05 < end:
+            continue
+        text = segment.get("text") or ""
+        if float(segment["end"]) <= end + 0.05:
+            continue
+        if _is_disclaimer(text) or (sponsor and _spot_continues(text, sponsor)):
+            end = min(float(span[1]), float(segment["end"]))
+            continue
+        break
     return (float(span[0]), end) if end > span[0] else span
 
 
@@ -1681,7 +1739,7 @@ def _format_transcript(window):
 
 _CLOSING_WORDS = ("again", "slash", ".com", "dot com", "code", "credit", "ship", "free", "gift", "subscription")
 _NEW_SPONSOR = re.compile(
-    r"\b(brought to (?:us|you) by|acknowledge our sponsor|this (?:episode|podcast) is sponsored)\b",
+    r"\b(brought to (?:us|you)(?: in part)? by|acknowledge our sponsor|this (?:episode|podcast) is sponsored)\b",
     re.IGNORECASE,
 )
 _END_WINDOW_SECONDS = 100
@@ -1753,6 +1811,37 @@ def _locate_start(segments, candidate, seeds, complete):
     return _recover_structural_edge_gap(segments, chosen, candidate, seeds)
 
 
+def _signoff_line(text):
+    raw = text or ""
+    norm = _norm(raw)
+    return bool(
+        _SIGN_OFF.search(raw)
+        or _FALLBACK_EXCLUSION.search(norm)
+        or re.search(
+            r"\b(?:thank you(?:\W+\w+){0,3}\W+for listening|thank you for (?:your )?interest|"
+            r"last but (?:certainly )?not least|that's all for this episode)\b",
+            norm,
+        )
+    )
+
+
+def _closing_follows_signoff(segments, index):
+    """The host can keep talking after the goodbye. The paid read still follows that close."""
+    cursor = index - 1
+    steps = 0
+    while cursor >= 0 and steps < 4:
+        text = segments[cursor].get("text") or ""
+        if _looks_like_spot(text):
+            return False
+        if _signoff_line(text):
+            return True
+        if cursor > 0 and float(segments[cursor]["start"]) - float(segments[cursor - 1]["end"]) > _POD_GAP:
+            return False
+        cursor -= 1
+        steps += 1
+    return False
+
+
 def _recover_structural_edge_gap(segments, chosen, candidate, seeds, min_gap=5, max_gap=60):
     """Recover an omitted produced-ad lead only with strong edge structure.
 
@@ -1788,14 +1877,7 @@ def _recover_structural_edge_gap(segments, chosen, candidate, seeds, min_gap=5, 
         and not (float(start) == float(candidate["start"]) and float(end) == float(candidate["end"]))
         for start, end in seeds
     )
-    previous_text = _norm(previous.get("text"))
-    explicit_outro = at_closing and bool(
-        _FALLBACK_EXCLUSION.search(previous_text)
-        or re.search(
-            r"\b(?:thank you for (?:your )?(?:interest|listening)|last but (?:certainly )?not least|that's all for this episode)\b",
-            previous_text,
-        )
-    )
+    explicit_outro = at_closing and _closing_follows_signoff(segments, index)
     if not (prior_verified_ad or explicit_outro):
         return chosen
     return {
