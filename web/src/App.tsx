@@ -137,6 +137,7 @@ export function App() {
   const [loadError, setLoadError] = useState("");
   const [pollError, setPollError] = useState("");
   const [notice, setNotice] = useState("");
+  const noticeTimer = useRef<number | null>(null);
   const [resetToken, setResetToken] = useState(0);
   const [activeFolder, setActiveFolder] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -184,11 +185,29 @@ export function App() {
     holds.current = Math.max(0, holds.current - 1);
   }
 
+  function showNotice(message: string, autoDismiss = false) {
+    if (noticeTimer.current != null) {
+      window.clearTimeout(noticeTimer.current);
+      noticeTimer.current = null;
+    }
+    setNotice(message);
+    if (autoDismiss && message) {
+      noticeTimer.current = window.setTimeout(() => {
+        setNotice((current) => (current === message ? "" : current));
+        noticeTimer.current = null;
+      }, 4000);
+    }
+  }
+
+  useEffect(() => () => {
+    if (noticeTimer.current != null) window.clearTimeout(noticeTimer.current);
+  }, []);
+
   async function reloadFromDisk() {
     const next = await getLibrary();
     accept(next);
     setResetToken((value) => value + 1);
-    setNotice("Reloaded. The file on disk has the latest values.");
+    showNotice("Reloaded. The file on disk has the latest values.");
   }
 
   function enqueue(key: string, run: (version: string) => Promise<Library>) {
@@ -201,10 +220,10 @@ export function App() {
         const message = error instanceof Error ? error.message : "Save failed";
         if (error instanceof ApiError && (error.status === 409 || error.status === 400)) {
           await reloadFromDisk();
-          if (error.status === 400) setNotice(message);
+          if (error.status === 400) showNotice(message);
           return message;
         }
-        setNotice(message);
+        showNotice(message);
         return message;
       }
     });
@@ -317,7 +336,7 @@ export function App() {
       {notice ? (
         <div className="notice" role="status">
           <p>{notice}</p>
-          <button type="button" className="dismiss" onClick={() => setNotice("")}>Dismiss</button>
+          <button type="button" className="dismiss" onClick={() => showNotice("")}>Dismiss</button>
         </div>
       ) : null}
       {loadError && !library ? <p className="banner">{loadError}</p> : null}
@@ -334,12 +353,12 @@ export function App() {
           releasePolls={releasePolls}
           onActivate={setActiveFolder}
           onAdding={setAdding}
-          onNotice={setNotice}
+          onNotice={showNotice}
           onPrepare={async (feedId) => {
             try {
               accept(await prepareShow(feedId));
             } catch (error) {
-              setNotice(error instanceof Error ? error.message : "Prepare did not start");
+              showNotice(error instanceof Error ? error.message : "Prepare did not start");
               if (error instanceof ApiError && error.status === 409) await reloadFromDisk();
             }
           }}
@@ -347,7 +366,7 @@ export function App() {
             try {
               accept(await cutShowAds(feedId));
             } catch (error) {
-              setNotice(error instanceof Error ? error.message : "Ad removal did not start");
+              showNotice(error instanceof Error ? error.message : "Ad removal did not start");
               if (error instanceof ApiError && error.status === 409) await reloadFromDisk();
             }
           }}
@@ -355,7 +374,7 @@ export function App() {
             try {
               accept(await measureShowTrim(feedId));
             } catch (error) {
-              setNotice(error instanceof Error ? error.message : "Trim measurement did not start");
+              showNotice(error instanceof Error ? error.message : "Trim measurement did not start");
               if (error instanceof ApiError && error.status === 409) await reloadFromDisk();
             }
           }}
@@ -465,7 +484,7 @@ function Main(props: {
   releasePolls: () => void;
   onActivate: (folder: string) => void;
   onAdding: (open: boolean) => void;
-  onNotice: (message: string) => void;
+  onNotice: (message: string, autoDismiss?: boolean) => void;
   onPrepare: (feedId: number) => Promise<void>;
   onCutAds: (feedId: number) => Promise<void>;
   onMeasure: (feedId: number) => Promise<void>;
@@ -1631,7 +1650,7 @@ function HeadphonesView(props: {
   shows: Show[];
   prepareBusy: boolean;
   prepareReason: string | null;
-  onNotice: (message: string) => void;
+  onNotice: (message: string, autoDismiss?: boolean) => void;
   onRun: () => Promise<void>;
 }) {
   const [volumes, setVolumes] = useState<HeadphoneVolume[] | null>(null);
@@ -1721,7 +1740,7 @@ function HeadphonesView(props: {
       await ejectHeadphones();
       epoch.current += 1;
       setVolumes((current) => current?.filter((volume) => !names.includes(volume.name)) ?? []);
-      props.onNotice(`${names.join(" and ")} ejected.`);
+      props.onNotice(`${names.join(" and ")} ejected.`, true);
     } catch (ejectError) {
       const message = ejectError instanceof Error ? ejectError.message : "Could not eject the headphones";
       setError(message);
